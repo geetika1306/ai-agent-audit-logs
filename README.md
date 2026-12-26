@@ -48,7 +48,11 @@ ai-agent-audit-logs/
 ├── .gitignore
 └── README.md
 ```
+## 🔄 Refund Workflow
 
+![AuditPulse Refund Workflow](refund_workflow.png)
+
+The workflow validates order eligibility, requests human approval for sensitive actions, updates the database when authorized, and records decisions in the audit log.
 ## ⚙️ Installation
 
 ### 1. Clone the repository

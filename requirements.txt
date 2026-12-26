@@ -4,3 +4,5 @@ langchain-openai
 python-dotenv
 streamlit
 pandas
+langchain-core
+supabase
