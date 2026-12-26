@@ -6,3 +6,4 @@ streamlit
 pandas
 langchain-core
 supabase
+plotly
