@@ -11,7 +11,13 @@ AuditPulse is an AI-powered audit system that processes order-related requests, 
 - **Hash-Chain Verification:** Detects unauthorized modifications to audit records.
 - **Interactive Dashboard:** Uses Streamlit to display audit logs and workflow evidence.
 - **Refund Validation:** Checks order status and refund eligibility before processing requests.
+## 🏗️ Architecture
 
+![AuditPulse Architecture](architecture.png)
+
+AuditPulse combines an AI agent, Groq LLM, SQLite order database,
+human approval workflow, and hash-chain audit logging to support
+traceable and reviewable AI actions.
 ## 🛠️ Tech Stack
 
 - Python
