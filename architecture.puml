@@ -1,0 +1,71 @@
+@startuml
+title AuditPulse - AI Agent Architecture
+
+left to right direction
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam roundcorner 15
+skinparam componentStyle rectangle
+skinparam defaultFontName Arial
+skinparam ArrowColor #475569
+skinparam packageStyle rectangle
+
+skinparam package {
+    BackgroundColor #F8FAFC
+    BorderColor #94A3B8
+}
+skinparam component {
+    BackgroundColor #E0F2FE
+    BorderColor #0284C7
+}
+skinparam database {
+    BackgroundColor #DCFCE7
+    BorderColor #16A34A
+}
+
+actor "User" as User
+actor "Human Reviewer" as Reviewer
+
+package "AuditPulse Application" {
+    component "Streamlit Dashboard\n(dashboard.py)" as Dashboard
+    component "AI Agent\n(agent.py)" as Agent
+    component "Groq LLM API" as Groq
+    component "Human Approval\nWorkflow" as Approval
+}
+
+package "Data & Audit Layer" {
+    database "SQLite Database\n(audit.db)" as DB
+    component "Database Operations\n(database.py)" as DBOps
+    component "Audit Logger\n(audit_logger.py)" as Logger
+    database "Audit Logs\nHash Chain" as Logs
+    database "Workflow Checkpoints\n(checkpoints.sqlite)" as Checkpoints
+}
+
+User --> Dashboard : Submit request / view results
+Dashboard --> Agent : Run or inspect workflow
+Agent --> Groq : Interpret request
+Groq --> Agent : Response
+
+Agent --> DBops : Retrieve / validate order
+DBOps --> DB : Read / update records
+DB --> DBops : Order details
+DBOps --> Agent : Tool results
+
+Agent --> Approval : Sensitive action
+Reviewer --> Approval : Approve / reject
+Approval --> Agent : Decision
+
+Agent --> Logger : Record actions and decisions
+DBOps --> Logger : Record tool activity
+Approval --> Logger : Record approval outcome
+Logger --> Logs : Append hash-linked records
+
+Agent --> Checkpoints : Save / resume workflow
+Dashboard --> Logs : Inspect audit evidence
+Dashboard --> DB : View order data
+
+note bottom of Logs
+Hash-chain verification helps
+detect changes to audit records.
+end note
+@enduml
