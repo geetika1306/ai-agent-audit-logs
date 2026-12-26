@@ -1,7 +1,7 @@
 # AuditPulse — AI Agent with Tamper-Evident Audit Logs
 
 AuditPulse is an AI-powered audit system that processes order-related requests, checks database records, supports human approval for sensitive actions, and maintains tamper-evident audit logs.
-
+![AuditPulse Dashboard](dashboard.png)
 ## 🚀 Features
 
 - **AI-Powered Agent:** Uses Groq-powered LLMs to interpret user requests.
