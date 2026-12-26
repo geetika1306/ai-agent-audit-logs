@@ -1,0 +1,39 @@
+
+@startuml
+title AuditPulse - Refund Approval Workflow
+
+actor User
+participant "AI Agent" as Agent
+participant "Groq LLM" as Groq
+database "SQLite Database" as DB
+actor "Human Reviewer" as Reviewer
+participant "Audit Logger" as Logger
+
+User -> Agent: Request refund
+Agent -> Groq: Interpret request
+Groq --> Agent: Identify refund intent
+
+Agent -> DB: Check order status and eligibility
+DB --> Agent: Return order details
+
+alt Refund eligible
+    Agent -> Reviewer: Request human approval
+    Reviewer --> Agent: Approve or reject
+
+    alt Approved
+        Agent -> DB: Execute simulated refund
+        DB --> Agent: Updated order status
+        Agent -> Logger: Record action and decision
+        Logger --> Agent: Hash-linked audit entry
+        Agent --> User: Refund workflow completed
+    else Rejected
+        Agent -> Logger: Record rejection
+        Agent --> User: Refund rejected
+    end
+
+else Refund ineligible or already refunded
+    Agent -> Logger: Record validation result
+    Agent --> User: Explain why refund cannot proceed
+end
+
+@enduml
