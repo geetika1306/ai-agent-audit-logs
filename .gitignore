@@ -5,3 +5,11 @@ __pycache__/
 .env
 audit.db
 checkpoints.sqlite
+# Local database backups and security test copies
+audit_backup_before_hmac.db
+audit_tamper_test.db
+
+# Local audit security files
+audit_hmac.key
+audit_anchor.json
+audit_security.lock
