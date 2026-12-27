@@ -103,6 +103,11 @@ def initialize_database():
             (order_id, user_id, amount, status, eligible_for_refund)
             VALUES (?, ?, ?, ?, ?)
         """, ("1007", "user_007", 6500, "delivered", 1))
+        conn.execute("""
+            INSERT OR IGNORE INTO orders
+            (order_id, user_id, amount, status, eligible_for_refund)
+            VALUES (?, ?, ?, ?, ?)
+        """, ("1008", "user_008", 6500, "delivered", 1))
     print(f"Database initialized: {DB_PATH}")
 
 

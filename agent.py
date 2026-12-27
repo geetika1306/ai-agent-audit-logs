@@ -154,35 +154,36 @@ def approve_refund(order_id: str, config: RunnableConfig) -> str:
         if not thread_id:
             return "Refund stopped: missing workflow thread ID; cannot request dashboard approval."
 
+        
         now = datetime.now(timezone.utc).isoformat()
+
         with get_connection() as conn:
-            conn.execute("""
-                INSERT INTO pending_approvals
+            result = conn.execute("""
+                INSERT OR IGNORE INTO pending_approvals
                     (thread_id, order_id, user_id, amount, status, created_at)
                 VALUES (?, ?, ?, ?, 'pending', ?)
-                ON CONFLICT(thread_id) DO UPDATE SET
-                    order_id=excluded.order_id,
-                    user_id=excluded.user_id,
-                    amount=excluded.amount,
-                    status='pending',
-                    created_at=excluded.created_at,
-                    reviewed_at=NULL,
-                    reviewer=NULL,
-                    reviewer_reason=NULL
-            """, (thread_id, order_id, user_id, amount, now))
+        """, (thread_id, order_id, user_id, amount, now))
 
-        log_event(
-            user_id=user_id,
-            tool_name="approve_refund",
-            inputs={"order_id": order_id, "amount": amount, "thread_id": thread_id},
-            result_summary="Refund paused for human approval",
-            tables_accessed=["orders", "pending_approvals"],
-            records_accessed=[order_id],
-            decision="pending_approval",
-            reason="Refund exceeds Rs 5000",
-            confidence=1.0,
-            latency_ms=(time.perf_counter() - start) * 1000,
-        )
+            request_created = result.rowcount == 1
+
+        if request_created:
+            log_event(
+                user_id=user_id,
+                tool_name="approve_refund",
+                inputs={
+                    "order_id": order_id,
+                    "amount": amount,
+                    "thread_id": thread_id,
+                },
+                result_summary="Refund paused for human approval",
+                tables_accessed=["orders", "pending_approvals"],
+                records_accessed=[order_id],
+                decision="pending_approval",
+                reason="Refund exceeds Rs 5000",
+                confidence=1.0,
+                latency_ms=(time.perf_counter() - start) * 1000,
+            )
+
 
         approval = interrupt({
             "type": "refund_approval",
