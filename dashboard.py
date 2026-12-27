@@ -8,6 +8,8 @@ import plotly.express as px
 import streamlit as st
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
+import time
+
 
 from database import DB_PATH, get_connection, initialize_database
 from audit_logger import verify_audit_chain, log_event
@@ -284,6 +286,7 @@ def check_integrity():
 # HUMAN APPROVAL WORKFLOW
 # =========================================================
 
+
 def resolve_approval(item, approved, reviewer, reason):
     thread_id = item["thread_id"]
     now = datetime.now(timezone.utc).isoformat()
@@ -356,14 +359,12 @@ def resolve_approval(item, approved, reviewer, reason):
                 raise RuntimeError("Order not found.")
 
             if approved:
-                # Workflow already completed the refund
                 if (
                     order["status"] == "refunded"
                     and int(order["eligible_for_refund"]) == 0
                 ):
                     refund_completed = True
 
-                # Guarded fallback if workflow did not update the order
                 elif (
                     order["status"] == "delivered"
                     and int(order["eligible_for_refund"]) == 1
@@ -408,7 +409,7 @@ def resolve_approval(item, approved, reviewer, reason):
                 f"{item['order_id']} was rejected."
             )
 
-        # Update approval status only after successful verification
+        # Finalize the current request
         with get_connection() as conn:
             conn.execute(
                 """
@@ -428,7 +429,37 @@ def resolve_approval(item, approved, reviewer, reason):
                 ),
             )
 
-        # Record the decision in the audit trail
+            # Automatically close duplicate requests only
+            # after a refund has been successfully verified.
+            if approved and refund_completed:
+                duplicate_reason = (
+                    f"Duplicate request closed automatically: "
+                    f"order {item['order_id']} was already refunded."
+                )
+
+                conn.execute(
+                    """
+                    UPDATE pending_approvals
+                    SET status = 'rejected',
+                        reviewed_at = ?,
+                        reviewer = ?,
+                        reviewer_reason = ?
+                    WHERE order_id = ?
+                      AND user_id = ?
+                      AND thread_id != ?
+                      AND status IN ('pending', 'processing')
+                    """,
+                    (
+                        now,
+                        "system",
+                        duplicate_reason,
+                        item["order_id"],
+                        item["user_id"],
+                        thread_id,
+                    ),
+                )
+
+        # Record the current decision in the audit trail
         log_event(
             user_id=item["user_id"],
             tool_name="human_approval_dashboard",
@@ -458,8 +489,14 @@ def resolve_approval(item, approved, reviewer, reason):
 
         st.success(response_text)
 
+        if approved and refund_completed:
+            st.info(
+                "Any duplicate pending requests for this order "
+                "and user have been closed automatically."
+            )
+
     except Exception as exc:
-        # Keep the request available if completion failed
+        # Restore the current request if completion failed
         with get_connection() as conn:
             conn.execute(
                 """
@@ -518,41 +555,56 @@ with st.sidebar:
         unsafe_allow_html=True,
     )
 
+    
+    pages = [
+        "Overview",
+        "Agents",
+        "Controls",
+        "Testing",
+        "Evidence",
+        "Findings",
+        "Library",
+        "Settings",
+    ]
+
+    evidence_pages = [
+        "Evidence explorer",
+        "Audit log",
+        "Human approvals",
+    ]
+
+    params = st.query_params
+
+    saved_nav = params.get("page", "Overview")
+    saved_evidence = params.get("evidence", "Audit log")
+
+    if saved_nav not in pages:
+        saved_nav = "Overview"
+
+    if saved_evidence not in evidence_pages:
+        saved_evidence = "Audit log"
+
     nav = st.radio(
         "Workspace",
-        [
-            "Overview",
-            "Agents",
-            "Controls",
-            "Testing",
-            "Evidence",
-            "Findings",
-            "Library",
-            "Settings",
-        ],
+        pages,
+        index=pages.index(saved_nav),
         label_visibility="collapsed",
-    )
-
-    st.markdown(
-        '<div class="nav-label">EVIDENCE</div>',
-        unsafe_allow_html=True,
+        key="workspace_navigation",
     )
 
     evidence_page = st.radio(
         "Evidence",
-        [
-            "Evidence explorer",
-            "Audit log",
-            "Human approvals",
-        ],
-        index=1,
+        evidence_pages,
+        index=evidence_pages.index(saved_evidence),
         label_visibility="collapsed",
+        key="evidence_navigation",
     )
 
+    st.query_params["page"] = nav
+    st.query_params["evidence"] = evidence_page
     st.divider()
     st.caption("⚙ Local workspace")
     st.caption("AuditPulse · Refund workflow demo")
-
 
 # =========================================================
 # TOP BAR
@@ -726,62 +778,153 @@ elif nav == "Controls":
 # TESTING
 # =========================================================
 
+
 elif nav == "Testing":
     page_header(
         "Workspace",
-        "Testing",
-        "Run an audit integrity check and inspect recent records.",
+        "AI Refund Tester",
+        "Submit a simulated refund request to the AI agent and review its decision.",
     )
 
-    if st.button("Run audit integrity test", type="primary"):
-        ok, message = check_integrity()
+    st.info(
+        "Testing uses the online dashboard database. "
+        "Refunds above ₹5,000 require human approval. No real payment is made."
+    )
 
+    st.subheader("Submit a refund request")
+
+    with st.form("ai_refund_test_form"):
+        order_id = st.text_input(
+            "Order ID",
+            placeholder="e.g. 1002",
+        ).strip()
+
+        user_id = st.text_input(
+            "User ID",
+            placeholder="e.g. user_002",
+        ).strip()
+
+        request = st.text_area(
+            "Request to the AI agent",
+            value="Check this order and process a refund if eligible.",
+        )
+
+        submitted = st.form_submit_button(
+            "Run AI Refund Agent",
+            type="primary",
+            use_container_width=True,
+        )
+
+    if submitted:
+        if not order_id or not user_id or not request.strip():
+            st.error("Enter the order ID, user ID, and request.")
+        else:
+            with get_connection() as conn:
+                order = conn.execute(
+                    """
+                    SELECT order_id, user_id, amount, status,
+                           eligible_for_refund
+                    FROM orders
+                    WHERE order_id = ? AND user_id = ?
+                    """,
+                    (order_id, user_id),
+                ).fetchone()
+
+            if not order:
+                st.error(
+                    "Order not found for this user in the online database."
+                )
+            else:
+                st.subheader("Order verification")
+                st.json(dict(order))
+
+                thread_id = f"dashboard-test-{time.time_ns()}"
+                config = {
+                    "configurable": {
+                        "thread_id": thread_id,
+                        "demo_user_id": user_id,
+                    }
+                }
+
+                try:
+                    with st.spinner("AI agent is processing your request..."):
+                        with SqliteSaver.from_conn_string(
+                            str(CHECKPOINT_PATH)
+                        ) as checkpointer:
+                            agent = build_agent(checkpointer)
+                            result = agent.invoke(
+                                {
+                                    "messages": [
+                                        {
+                                            "role": "user",
+                                            "content": request.strip()
+                                            + f"\nOrder ID: {order_id}"
+                                            + f"\nUser ID: {user_id}",
+                                        }
+                                    ]
+                                },
+                                config=config,
+                            )
+
+                    st.subheader("AI Agent Result")
+
+                    if result.get("__interrupt__"):
+                        st.warning(
+                            "Human approval is required. "
+                            "Open Evidence → Human approvals to review it."
+                        )
+                        st.code(thread_id, language="text")
+                    else:
+                        messages = result.get("messages", [])
+                        if messages:
+                            st.write(messages[-1].content)
+                        else:
+                            st.json(result)
+
+                    st.caption(f"Test workflow ID: {thread_id}")
+
+                except Exception as exc:
+                    st.error(f"Agent test failed: {exc}")
+
+    st.divider()
+    st.subheader("Audit integrity")
+
+    if st.button("Run audit integrity test"):
+        ok, message = check_integrity()
         if ok:
             st.success(message)
         else:
             st.error(message)
 
-    if not logs.empty:
+    current_logs = load_logs()
+    if not current_logs.empty:
         st.subheader("Recent events")
         st.dataframe(
-            logs.head(20),
+            current_logs.head(20),
             use_container_width=True,
             hide_index=True,
         )
 
-
 # =========================================================
-# EVIDENCE
+# HUMAN APPROVALS
 # =========================================================
 
 elif nav == "Evidence" and evidence_page == "Human approvals":
     page_header(
         "Evidence",
         "Human approvals",
-        "High-value refunds pause until a reviewer makes a decision. "
-        "Each decision is recorded in the audit trail.",
+        "Review pending simulated refunds and record your decision.",
     )
-
-    if "approval_result" in st.session_state:
-        status, order_id = st.session_state["approval_result"]
-
-        if status == "approved":
-            st.success(
-                f"Refund for order {order_id} approved."
-            )
-        else:
-            st.warning(
-                f"Refund for order {order_id} rejected."
-            )
-
-        del st.session_state["approval_result"]
 
     reviewer = st.text_input(
         "Reviewer name / ID",
         value="admin_reviewer",
+        key="approval_reviewer",
     )
 
     pending = load_pending_approvals()
+
+    st.metric("Pending requests", len(pending))
 
     if not pending:
         st.success("No refunds are waiting for review.")
@@ -793,16 +936,16 @@ elif nav == "Evidence" and evidence_page == "Human approvals":
                 f"₹{float(item['amount']):,.2f}"
             )
 
-            st.write(f"Customer: `{item['user_id']}`")
-            st.caption(f"Submitted: {item['created_at']}")
+            st.write(f"User ID: `{item['user_id']}`")
+            st.write(f"Request ID: `{item['thread_id']}`")
+            st.write(f"Submitted: {item['created_at']}")
 
             reason = st.text_input(
                 "Review note",
                 value="Verified order and refund eligibility",
-                key=f"reason_{item['thread_id']}",
+                key=f"approval_reason_{item['thread_id']}",
             )
 
-            # Both actions always appear side by side.
             approve_col, reject_col = st.columns(2)
 
             with approve_col:
