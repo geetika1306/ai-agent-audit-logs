@@ -49,6 +49,8 @@ def log_event(
     }
 
     with get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+
         previous = conn.execute("""
             SELECT entry_hash
             FROM audit_logs
