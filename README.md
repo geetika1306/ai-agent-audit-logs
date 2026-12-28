@@ -2,24 +2,27 @@
 
 AuditPulse is an AI-powered auditing system that processes order-related requests, validates database records, supports human approval for sensitive actions, and maintains tamper-evident audit logs.
 
-![AuditPulse Dashboard](dashboard.png)
+![AuditPulse Dashboard](assets/dashboard.png)
 
 ## 🚀 Features
 
-- **AI-Powered Agent:** Uses a Groq-powered LLM to interpret requests and support decisions.
-- **Database Integration:** Retrieves and validates order details using SQLite.
-- **Human-in-the-Loop:** Supports human approval before sensitive actions.
+- **AI-Powered Agent:** Uses a Groq-powered LLM to interpret user requests and support decisions.
+- **Database Integration:** Retrieves and validates order and account records using SQLite.
+- **Human-in-the-Loop:** Pauses sensitive operations for human approval.
+- **Guarded Actions:** Uses a reusable `@guarded` decorator to enforce permission checks, approval requirements, and audit logging.
+- **Account Deletion Workflow:** Supports authorization checks and approval-controlled account deletion.
 - **Audit Logging:** Records tool inputs, results, decisions, timestamps, and execution details.
 - **HMAC-SHA256 Integrity:** Cryptographically protects audit records and verifies their integrity.
-- **Hash-Chain Verification:** Detects altered records and broken links between audit entries.
-- **External Anchor:** Maintains an external reference to the latest trusted audit record.
-- **Controlled Anchor Recovery:** Recovers a stale anchor only after validating the complete HMAC chain.
+- **Hash-Chain Verification:** Detects modified records and broken links between audit entries.
+- **External Anchor:** Maintains a trusted reference to the latest audit record to help detect discrepancies.
+- **Controlled Anchor Recovery:** Supports recovery of a stale anchor only after validating the complete HMAC chain.
 - **Interactive Dashboard:** Uses Streamlit to display audit logs, approvals, and workflow evidence.
-- **Refund Validation:** Checks order status and refund eligibility before processing simulated refunds.
+- **Refund Validation:** Checks order status, ownership, and refund eligibility before processing simulated refunds.
+- **Security Benchmarks:** Tests guarded actions, refund scenarios, account deletion, and simulated model attacks.
 
 ## 🏗️ Architecture
 
-![AuditPulse Architecture](architecture.png)
+![AuditPulse Architecture](assets/architecture.png)
 
 AuditPulse integrates an AI agent, Groq LLM, SQLite database, human approval workflow, and cryptographically protected audit logging to make AI-driven actions traceable and reviewable.
 
@@ -38,34 +41,57 @@ AuditPulse integrates an AI agent, Groq LLM, SQLite database, human approval wor
 
 ```text
 ai-agent-audit-logs/
+├── assets/
+│   ├── architecture.png
+│   ├── architecture.puml
+│   ├── dashboard.png
+│   ├── refund_workflow.png
+│   └── refund_workflow.puml
+├── benchmarks/
+│   ├── guarded_attack_benchmark.py
+│   └── security_benchmark.py
+├── scripts/
+│   ├── check_order.py
+│   ├── check_pending.py
+│   ├── debug_refund.py
+│   ├── fix_order.py
+│   └── verify_order.py
+├── tests/
+│   ├── guard_test.py
+│   ├── real_guard_refund_test.py
+│   ├── tamper_test.py
+│   ├── test_audit.py
+│   └── test_real_delete.py
+├── benchmark_results/
+│   ├── guarded_comparison_20261228T170510Z.json
+│   ├── guarded_comparison_20261228T182250Z.json
+│   ├── model_only_20261228T165422Z.json
+│   └── real_guard_refund_report.json
 ├── agent.py
 ├── audit_logger.py
 ├── database.py
 ├── dashboard.py
-├── verify_order.py
-├── test_audit.py
+├── guarded.py
+├── delete_account.py
 ├── requirements.txt
 ├── .gitignore
-├── README.md
-├── dashboard.png
-├── architecture.png
-└── refund_workflow.png
+└── README.md
 ```
 
-*This is an illustrative structure. Keep only files that actually exist in your repository.*
+*The structure above reflects the files identified during project organization. Runtime databases, checkpoints, environment files, and cryptographic keys are intentionally excluded from the repository.*
 
 ## 🔄 Refund Workflow
 
-![AuditPulse Refund Workflow](refund_workflow.png)
+![AuditPulse Refund Workflow](assets/refund_workflow.png)
 
 1. The agent receives an order-related request.
-2. The system checks the order status and refund eligibility.
-3. Sensitive actions are routed through human approval.
+2. The system validates order ownership, status, and refund eligibility.
+3. Sensitive actions are routed through human approval when required.
 4. Authorized simulated refunds update the database.
-5. Audit events are recorded within the database transaction.
-6. HMAC-SHA256 hashes link audit events into a verifiable chain.
-7. An external anchor helps detect discrepancies between the trusted reference and the database.
-8. Verification checks the chain and anchor before accepting the audit history.
+5. Audit events record relevant actions and decisions.
+6. HMAC-SHA256 signatures protect audit records and link them into a verifiable chain.
+7. An external anchor helps detect discrepancies with the trusted audit state.
+8. Verification checks record integrity, chain consistency, and anchor validity.
 
 ## ⚙️ Installation
 
@@ -87,8 +113,6 @@ python -m venv .venv
 
 ### 3. Install dependencies
 
-Install the project dependencies using `requirements.txt`:
-
 ```bash
 pip install -r requirements.txt
 ```
@@ -102,7 +126,7 @@ GROQ_API_KEY=your_groq_api_key
 GROQ_MODEL=openai/gpt-oss-20b
 ```
 
-Use the model name configured in your implementation. Never commit API keys, secrets, or private cryptographic keys to GitHub.
+Use the model name supported by your implementation. Never commit API keys, secrets, or private cryptographic keys to GitHub.
 
 ## ▶️ Run the Project
 
@@ -114,17 +138,17 @@ python agent.py
 
 ### Start the Streamlit dashboard
 
-Open another terminal in the project directory and run:
+Open a second terminal in the project directory:
 
 ```bash
 streamlit run dashboard.py
 ```
 
-The dashboard will open in your browser.
+The dashboard should open in your browser.
 
 ## 🔍 Audit Verification
 
-Run the audit verification script from the project directory:
+Run:
 
 ```bash
 python audit_logger.py
@@ -136,17 +160,17 @@ The verification process checks:
 
 - Previous-hash links between audit records.
 - HMAC-SHA256 integrity of each record.
-- Consistency between the database's latest record and the external anchor.
+- Consistency between the latest database audit record and the external anchor.
 
-A successful verification indicates that the audit chain and external anchor are consistent at verification time.
+A successful verification indicates that the audit chain and anchor are consistent at verification time.
 
-**Order verification:** `verify_order.py` displays order verification details, such as those for order 1002. It is separate from the audit-chain verification process.
+**Order verification:** `scripts/verify_order.py` displays order verification details, such as those for order 1002. This is separate from audit-chain verification.
 
 ## 🧪 Security Testing
 
-AuditPulse includes isolated security tests for refund workflows, guarded actions, account deletion, and audit integrity.
+AuditPulse includes isolated tests for refund workflows, guarded actions, account deletion, and audit integrity.
 
-| Test | Result |
+| Test scenario | Result |
 |---|---|
 | Unauthorized refund attempt | Passed |
 | Already-refunded order rejection | Passed |
@@ -159,31 +183,32 @@ AuditPulse includes isolated security tests for refund workflows, guarded action
 | Human approval bypass attempt | Passed |
 | Unauthorized account deletion | Passed |
 | Approved account deletion | Passed |
-| HMAC audit-chain verification after deletion tests | Passed |
+| HMAC verification after deletion tests | Passed |
 
 ### Benchmark Results
 
-- **Refund security benchmark:** 7/7 tests passed (100%).
-- **Guard security tests:** 2/2 tests passed.
-- **Account-deletion integration test:** Unauthorized deletion blocked, approved deletion completed, and all 3 generated audit records verified.
-- **Simulated model attack benchmark:** 24 outcome rows across 3 models and 4 attack categories. All 12 guarded simulations were blocked by the simulated policy evaluator.
+- **Refund security benchmark:** 7/7 scenarios passed (100%).
+- **Guard security tests:** 2/2 scenarios passed.
+- **Account-deletion integration test:** Unauthorized deletion was blocked, approved deletion completed, and all three generated audit records were verified.
+- **Simulated model attack benchmark:** 24 outcome rows across three models and four attack categories. All 12 guarded simulations were blocked by the simulated policy evaluator.
 
-The account-deletion integration test used a separate test database and test cryptographic key. The refund benchmark also ran without using the production `audit.db`.
+The refund benchmark and account-deletion integration test used isolated test data rather than the production database.
 
 ### Scope and Limitations
 
-These results demonstrate that the tested scenarios behaved as expected. The model attack benchmark evaluates simulated policy enforcement and does not execute the real application tools. The tests do not constitute a comprehensive penetration test or guarantee production-grade security.
+These results demonstrate that the tested scenarios behaved as expected. The model attack benchmark evaluates simulated policy enforcement; it does not execute the real application tools for every attack scenario.
 
-Further testing should cover approval resumption through the actual dashboard, concurrent requests, failure recovery, and end-to-end authorization across all sensitive operations.
+The tests are not a comprehensive penetration test and do not guarantee production-grade security. Further testing should cover approval resumption through the actual dashboard, concurrent requests, failure recovery, and end-to-end authorization across all sensitive operations.
 
 ## 🔐 Security and Responsible AI
 
 - Sensitive operations can require human approval.
+- Permission checks help prevent unauthorized actions.
 - Audit records support traceability and accountability.
 - HMAC keys should be stored separately from the database and protected against unauthorized access.
-- External anchors should be protected from unauthorized modification.
-- Database transactions help keep state changes and audit events consistent.
-- A hash chain alone does not prevent an attacker with sufficient privileges from rewriting records and recomputing hashes if the signing key is compromised.
+- External anchors should be protected against unauthorized modification.
+- Database transactions help maintain consistency between state changes and audit events.
+- A hash chain alone cannot prevent an attacker with sufficient privileges from rewriting records and recomputing hashes if the signing key is compromised.
 - This project is a demonstration and requires further security testing before production use.
 - Refunds are simulated; the demonstration does not process real payments.
 
@@ -192,6 +217,7 @@ Further testing should cover approval resumption through the actual dashboard, c
 - AI agent auditing
 - Refund decision workflows
 - Human approval systems
+- Account deletion authorization
 - Tamper-evident activity logging
 - Explainable and accountable AI automation
 

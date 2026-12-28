@@ -1,11 +1,19 @@
-
+```gitignore
+# Python
 .venv/
 __pycache__/
 *.py[cod]
+
+# Environment secrets
 .env
-audit.db
-checkpoints.sqlite
-# Local database backups and security test copies
+.env.*
+
+# Databases and checkpoints
+*.db
+*.sqlite
+*.sqlite3
+
+# Local database backups
 audit_backup_before_hmac.db
 audit_tamper_test.db
 
@@ -13,3 +21,12 @@ audit_tamper_test.db
 audit_hmac.key
 audit_anchor.json
 audit_security.lock
+benchmark_security/
+benchmark_results/security/
+test_delete_data/
+
+# Security keys
+*secret*.key
+*hmac*.key
+```
+**/test_delete_data/
