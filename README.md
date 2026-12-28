@@ -87,13 +87,11 @@ python -m venv .venv
 
 ### 3. Install dependencies
 
-If `requirements.txt` is available:
+Install the project dependencies using `requirements.txt`:
 
 ```bash
 pip install -r requirements.txt
 ```
-
-Otherwise, install the packages required by your implementation, including Streamlit, Pandas, LangChain, LangGraph, the relevant Groq integration, and `python-dotenv`.
 
 ### 4. Configure environment variables
 
@@ -104,31 +102,35 @@ GROQ_API_KEY=your_groq_api_key
 GROQ_MODEL=openai/gpt-oss-20b
 ```
 
-Use the model name configured in your actual implementation. Never commit API keys, secrets, or private cryptographic keys to GitHub.
+Use the model name configured in your implementation. Never commit API keys, secrets, or private cryptographic keys to GitHub.
 
 ## ▶️ Run the Project
 
-### Start the dashboard
-
-```bash
-streamlit run dashboard.py
-```
-
-### Run the agent
+### Start the AI agent
 
 ```bash
 python agent.py
 ```
 
-Use the entry points and commands that match your actual implementation.
+### Start the Streamlit dashboard
+
+Open another terminal in the project directory and run:
+
+```bash
+streamlit run dashboard.py
+```
+
+The dashboard will open in your browser.
 
 ## 🔍 Audit Verification
 
-Run the verification command from the project directory:
+Run the audit verification script from the project directory:
 
-```powershell
-python -c "from audit_logger import verify_audit_chain; print(verify_audit_chain())"
+```bash
+python audit_logger.py
 ```
+
+The `audit_logger.py` module handles audit logging, HMAC-SHA256 hash-chain verification, and external-anchor validation.
 
 The verification process checks:
 
@@ -136,7 +138,9 @@ The verification process checks:
 - HMAC-SHA256 integrity of each record.
 - Consistency between the database's latest record and the external anchor.
 
-A successful result indicates that the checked audit chain and anchor are consistent at verification time.
+A successful verification indicates that the audit chain and external anchor are consistent at verification time.
+
+**Order verification:** `verify_order.py` displays order verification details, such as those for order 1002. It is separate from the audit-chain verification process.
 
 ## 🧪 Security Testing
 
