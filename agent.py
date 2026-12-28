@@ -12,7 +12,14 @@ from langgraph.types import interrupt, Command
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from database import get_connection, initialize_database
-from audit_logger import log_event, verify_audit_chain
+from audit_logger import (
+    log_event,
+    log_event_in_transaction,
+    security_lock,
+    write_anchor,
+    load_key,
+    verify_audit_chain,
+)
 
 load_dotenv()
 
@@ -151,8 +158,22 @@ def approve_refund(order_id: str, config: RunnableConfig) -> str:
 
     if amount > REFUND_LIMIT:
         thread_id = config.get("configurable", {}).get("thread_id")
+        
         if not thread_id:
+            log_event(
+                user_id=user_id,
+                tool_name="approve_refund",
+                inputs={"order_id": order_id, "amount": amount},
+                result_summary="Refund stopped: missing workflow thread ID",
+                tables_accessed=["orders", "pending_approvals"],
+                records_accessed=[order_id],
+                decision="stopped",
+                reason="Cannot request dashboard approval without a thread ID",
+                confidence=1.0,
+                latency_ms=(time.perf_counter() - start) * 1000,
+            )
             return "Refund stopped: missing workflow thread ID; cannot request dashboard approval."
+
 
         
         now = datetime.now(timezone.utc).isoformat()
@@ -193,54 +214,136 @@ def approve_refund(order_id: str, config: RunnableConfig) -> str:
             "message": f"Approve simulated refund of Rs {amount:.2f} for order {order_id}?",
         })
 
+        
         if not isinstance(approval, dict) or not approval.get("approved"):
+            log_event(
+                user_id=user_id,
+                tool_name="approve_refund",
+                inputs={"order_id": order_id, "amount": amount},
+                result_summary="Refund denied by human reviewer",
+                tables_accessed=["orders", "pending_approvals"],
+                records_accessed=[order_id],
+                decision="rejected",
+                reason="Human approval was denied",
+                confidence=1.0,
+                latency_ms=(time.perf_counter() - start) * 1000,
+            )
             return "Refund not processed: human approval denied."
 
-    with get_connection() as conn:
-        current = conn.execute(
-            """SELECT amount, status, eligible_for_refund FROM orders
-               WHERE order_id = ? AND user_id = ?""",
-            (order_id, user_id),
-        ).fetchone()
 
-        if (
-            not current
-            or float(current["amount"]) != amount
-            or current["status"] != "delivered"
-            or not current["eligible_for_refund"]
-        ):
-            return "Refund stopped: order changed or is no longer eligible."
+    
+    key = load_key()
 
-        result = conn.execute(
-            """
-            UPDATE orders
-            SET status = 'refunded',
-                eligible_for_refund = 0
-            WHERE order_id = ?
-              AND user_id = ?
-              AND status = 'delivered'
-              AND eligible_for_refund = 1
-              AND amount = ?
-            """,
-            (order_id, user_id, amount),
-        )
+    with security_lock():
+        conn = get_connection()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
 
-        if result.rowcount != 1:
-            return "Refund stopped: order changed, was already refunded, or is no longer eligible."
+            current = conn.execute(
+                """SELECT amount, status, eligible_for_refund
+                   FROM orders
+                   WHERE order_id = ? AND user_id = ?""",
+                (order_id, user_id),
+            ).fetchone()
 
-    log_event(
-        user_id=user_id,
-        tool_name="approve_refund",
-        inputs={"order_id": order_id, "amount": amount},
-        result_summary="Simulated refund completed",
-        tables_accessed=["orders"],
-        records_accessed=[order_id],
-        decision="approved",
-        reason="Human approved high-value refund" if amount > REFUND_LIMIT
-               else "Eligible refund within automatic limit",
-        confidence=1.0,
-        latency_ms=(time.perf_counter() - start) * 1000,
-    )
+            stop_reason = None
+
+            if not current:
+                stop_reason = "Order not found for this user"
+            elif (
+                float(current["amount"]) != amount
+                or current["status"] != "delivered"
+                or not current["eligible_for_refund"]
+            ):
+                stop_reason = (
+                    "Order changed or is no longer eligible"
+                )
+
+            if stop_reason:
+                audit_id, audit_hash = log_event_in_transaction(
+                    conn=conn,
+                    user_id=user_id,
+                    tool_name="approve_refund",
+                    inputs={"order_id": order_id, "amount": amount},
+                    result_summary=f"Refund stopped: {stop_reason}",
+                    tables_accessed=["orders", "audit_logs"],
+                    records_accessed=[order_id],
+                    decision="stopped",
+                    reason=stop_reason,
+                    confidence=1.0,
+                    latency_ms=(time.perf_counter() - start) * 1000,
+                )
+
+                conn.commit()
+                write_anchor(audit_id, audit_hash, key)
+                return f"Refund stopped: {stop_reason}."
+
+            result = conn.execute(
+                """
+                UPDATE orders
+                SET status = 'refunded',
+                    eligible_for_refund = 0
+                WHERE order_id = ?
+                  AND user_id = ?
+                  AND status = 'delivered'
+                  AND eligible_for_refund = 1
+                  AND amount = ?
+                """,
+                (order_id, user_id, amount),
+            )
+
+            if result.rowcount != 1:
+                reason = (
+                    "Order changed, was already refunded, "
+                    "or is no longer eligible"
+                )
+
+                audit_id, audit_hash = log_event_in_transaction(
+                    conn=conn,
+                    user_id=user_id,
+                    tool_name="approve_refund",
+                    inputs={"order_id": order_id, "amount": amount},
+                    result_summary=f"Refund stopped: {reason}",
+                    tables_accessed=["orders", "audit_logs"],
+                    records_accessed=[order_id],
+                    decision="stopped",
+                    reason=reason,
+                    confidence=1.0,
+                    latency_ms=(time.perf_counter() - start) * 1000,
+                )
+
+                conn.commit()
+                write_anchor(audit_id, audit_hash, key)
+                return f"Refund stopped: {reason}."
+
+            audit_id, audit_hash = log_event_in_transaction(
+                conn=conn,
+                user_id=user_id,
+                tool_name="approve_refund",
+                inputs={"order_id": order_id, "amount": amount},
+                result_summary="Simulated refund completed",
+                tables_accessed=["orders", "audit_logs"],
+                records_accessed=[order_id],
+                decision="approved",
+                reason=(
+                    "Human approved high-value refund"
+                    if amount > REFUND_LIMIT
+                    else "Eligible refund within automatic limit"
+                ),
+                confidence=1.0,
+                latency_ms=(time.perf_counter() - start) * 1000,
+            )
+
+            conn.commit()
+            write_anchor(audit_id, audit_hash, key)
+
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+
     return f"Simulated refund successful for order {order_id}: Rs {amount:.2f}. No real payment was made."
 
 
