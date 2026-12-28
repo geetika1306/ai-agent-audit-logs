@@ -23,6 +23,38 @@ def initialize_database():
                 eligible_for_refund INTEGER NOT NULL DEFAULT 1
             )
         """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS accounts (
+                user_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        account_count = conn.execute(
+            "SELECT COUNT(*) FROM accounts"
+        ).fetchone()[0]
+
+        if account_count == 0:
+            conn.executemany(
+                "INSERT INTO accounts (user_id, status) VALUES (?, ?)",
+                [
+                    ("user_001", "active"),
+                    ("user_002", "active"),
+                    ("user_003", "active"),
+                ],
+            )
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS pending_account_deletions (
+                thread_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                reviewed_at TEXT,
+                reviewer TEXT,
+                reviewer_reason TEXT
+            )
+        """)
 
         conn.execute("""
             CREATE TABLE IF NOT EXISTS audit_logs (

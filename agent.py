@@ -10,7 +10,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.prebuilt import create_react_agent
 from langgraph.types import interrupt, Command
 from langgraph.checkpoint.sqlite import SqliteSaver
-
+from delete_account import delete_account
 from database import get_connection, initialize_database
 from audit_logger import (
     log_event,
@@ -30,6 +30,13 @@ REFUND_LIMIT = 5000
 
 SYSTEM_PROMPT = """
 You are a customer-support refund agent.
+INTENT ROUTING — HIGHEST PRIORITY:
+- If the user asks to delete, remove, or deactivate their account, call the delete_account tool.
+- Set target_user_id to the current demo user's ID.
+- Do not call search_policy, read_orders, or approve_refund for account deletion requests.
+- Account deletion requires human approval through the tool.
+- Do not claim deletion succeeded until the tool confirms it.
+- For refund requests, follow the refund workflow below.
 
 Rules:
 1. Check the refund policy before deciding.
@@ -49,6 +56,11 @@ MANDATORY REFUND WORKFLOW:
 - For refunds above Rs 5000, approve_refund handles the human approval interrupt. You MUST call the tool; do not merely explain the policy.
 - Do not claim a refund was processed unless the tool confirms success.
 
+ACCOUNT DELETION RULES:
+- Only delete the account belonging to the current demo user.
+- Account deletion requires explicit human approval.
+- Never claim deletion succeeded unless the tool confirms it.
+- Account deletion is a demo action that marks the account as deleted.
 """
 
 @tool
@@ -359,7 +371,7 @@ def create_model():
 def build_agent(checkpointer):
     return create_react_agent(
         model=create_model(),
-        tools=[search_policy, read_orders, approve_refund],
+        tools=[search_policy, read_orders, approve_refund, delete_account],
         prompt=SYSTEM_PROMPT,
         checkpointer=checkpointer,
     )

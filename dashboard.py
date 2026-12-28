@@ -237,7 +237,16 @@ def load_pending_approvals():
         """).fetchall()
 
     return [dict(row) for row in rows]
+def load_pending_account_deletions():
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT *
+            FROM pending_account_deletions
+            WHERE status = 'pending'
+            ORDER BY created_at ASC
+        """).fetchall()
 
+    return [dict(row) for row in rows]
 
 def page_header(section, title, description):
     st.markdown(
@@ -983,7 +992,109 @@ elif nav == "Evidence" and evidence_page == "Human approvals":
                         )
                         st.rerun()
 
+# ACCOUNT DELETION APPROVALS
 
+    st.divider()
+    st.subheader("Account deletion approvals")
+
+    with get_connection() as conn:
+        deletion_requests = conn.execute("""
+            SELECT *
+            FROM pending_account_deletions
+            WHERE status = 'pending'
+            ORDER BY created_at ASC
+        """).fetchall()
+
+    deletion_requests = [
+        dict(row) for row in deletion_requests
+    ]
+
+    if not deletion_requests:
+        st.info("No account deletions are waiting for review.")
+
+    for item in deletion_requests:
+        with st.container(border=True):
+            st.write(f"**Account:** {item['user_id']}")
+            st.caption(f"Request ID: {item['thread_id']}")
+            st.caption(f"Submitted: {item['created_at']}")
+
+            deletion_reason = st.text_input(
+                "Review note",
+                value="Verified account deletion request",
+                key=f"delete_reason_{item['thread_id']}",
+            )
+
+            approve_col, reject_col = st.columns(2)
+
+            with approve_col:
+                approve_deletion = st.button(
+                    "Approve deletion",
+                    key=f"approve_delete_{item['thread_id']}",
+                    type="primary",
+                    use_container_width=True,
+                )
+
+            with reject_col:
+                reject_deletion = st.button(
+                    "Reject deletion",
+                    key=f"reject_delete_{item['thread_id']}",
+                    use_container_width=True,
+                )
+
+            if approve_deletion or reject_deletion:
+                if not reviewer.strip():
+                    st.error("Enter a reviewer name.")
+                else:
+                    approved = approve_deletion
+
+                    try:
+                        with SqliteSaver.from_conn_string(
+                            str(CHECKPOINT_PATH)
+                        ) as checkpointer:
+                            agent = build_agent(checkpointer)
+
+                            result = agent.invoke(
+                                Command(
+                                    resume={
+                                        "approved": approved,
+                                        "reviewer": reviewer.strip(),
+                                        "reason": deletion_reason.strip(),
+                                    }
+                                ),
+                                config={
+                                    "configurable": {
+                                        "thread_id": item["thread_id"],
+                                        "demo_user_id": item["user_id"],
+                                    }
+                                },
+                            )
+
+                        with get_connection() as conn:
+                            conn.execute("""
+                                UPDATE pending_account_deletions
+                                SET status = ?,
+                                    reviewed_at = ?,
+                                    reviewer = ?,
+                                    reviewer_reason = ?
+                                WHERE thread_id = ?
+                                  AND status = 'pending'
+                            """, (
+                                "approved" if approved else "rejected",
+                                datetime.now(timezone.utc).isoformat(),
+                                reviewer.strip(),
+                                deletion_reason.strip(),
+                                item["thread_id"],
+                            ))
+
+                        st.success(
+                            "Account deletion approved."
+                            if approved
+                            else "Account deletion rejected."
+                        )
+                        st.rerun()
+
+                    except Exception as exc:
+                        st.error(f"Could not resolve request: {exc}")
 # =========================================================
 # EVIDENCE EXPLORER
 # =========================================================
