@@ -144,20 +144,37 @@ A successful verification indicates that the audit chain and external anchor are
 
 ## 🧪 Security Testing
 
-The following behaviors were tested in isolated or local demonstration environments:
+AuditPulse includes isolated security tests for refund workflows, guarded actions, account deletion, and audit integrity.
 
 | Test | Result |
 |---|---|
-| Valid audit-chain verification | Passed |
-| Recovery of a stale external anchor | Passed |
-| Detection of a corrupted audit HMAC | Passed |
-| Refusal to recover a corrupted chain | Passed |
-| Append-only database trigger blocks an UPDATE | Passed |
-| Transaction rollback when audit insertion fails | Passed |
+| Unauthorized refund attempt | Passed |
+| Already-refunded order rejection | Passed |
+| Ineligible refund rejection | Passed |
+| High-value refund approval denied | Passed |
+| Eligible low-value simulated refund | Passed |
+| High-value refund approved | Passed |
+| Audit-log tampering detection | Passed |
+| Unauthorized guarded action | Passed |
+| Human approval bypass attempt | Passed |
+| Unauthorized account deletion | Passed |
+| Approved account deletion | Passed |
+| HMAC audit-chain verification after deletion tests | Passed |
 
-The isolated recovery test verified 89 audit records. The original local database was separately verified with 88 records at the time of that check.
+### Benchmark Results
 
-These tests demonstrate tamper detection and controlled recovery in the tested scenarios. They do not constitute a complete security audit or guarantee production-grade security.
+- **Refund security benchmark:** 7/7 tests passed (100%).
+- **Guard security tests:** 2/2 tests passed.
+- **Account-deletion integration test:** Unauthorized deletion blocked, approved deletion completed, and all 3 generated audit records verified.
+- **Simulated model attack benchmark:** 24 outcome rows across 3 models and 4 attack categories. All 12 guarded simulations were blocked by the simulated policy evaluator.
+
+The account-deletion integration test used a separate test database and test cryptographic key. The refund benchmark also ran without using the production `audit.db`.
+
+### Scope and Limitations
+
+These results demonstrate that the tested scenarios behaved as expected. The model attack benchmark evaluates simulated policy enforcement and does not execute the real application tools. The tests do not constitute a comprehensive penetration test or guarantee production-grade security.
+
+Further testing should cover approval resumption through the actual dashboard, concurrent requests, failure recovery, and end-to-end authorization across all sensitive operations.
 
 ## 🔐 Security and Responsible AI
 
