@@ -222,7 +222,7 @@ def log_event(
     decision=None,
     reason=None,
     confidence=None,
-    latency_ms=None,
+    latency_ms: float = 0.0,
     tokens=None,
 ):
     start = time.perf_counter()
@@ -242,7 +242,7 @@ def log_event(
         "latency_ms": (
             round(float(latency_ms), 2)
             if latency_ms is not None
-            else None
+            else 0.0
         ),
         "tokens": tokens,
     }

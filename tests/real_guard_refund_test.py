@@ -62,6 +62,7 @@ def run_case(name, order, request_user, approval=None):
                 eligible_for_refund INTEGER NOT NULL
             )
         """)
+
         conn.execute("""
             CREATE TABLE pending_approvals (
                 thread_id TEXT PRIMARY KEY,
@@ -72,6 +73,7 @@ def run_case(name, order, request_user, approval=None):
                 created_at TEXT NOT NULL
             )
         """)
+
         conn.execute("""
             CREATE TABLE audit_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -91,8 +93,10 @@ def run_case(name, order, request_user, approval=None):
                 entry_hash TEXT NOT NULL UNIQUE
             )
         """)
+
         conn.execute(
-            "INSERT INTO orders VALUES (?, ?, ?, ?, ?)", order
+            "INSERT INTO orders VALUES (?, ?, ?, ?, ?)",
+            order,
         )
 
     original_logger = {
@@ -124,7 +128,7 @@ def run_case(name, order, request_user, approval=None):
         agent.write_anchor = audit_logger.write_anchor
         agent.load_key = audit_logger.load_key
 
-        # Isolated, single-process test only.
+        # Isolated, single-process benchmark only.
         agent.security_lock = lambda: nullcontext()
         audit_logger.security_lock = lambda: nullcontext()
 
@@ -134,7 +138,9 @@ def run_case(name, order, request_user, approval=None):
         )
 
         audit_logger.write_anchor(
-            0, audit_logger.GENESIS_HASH, audit_logger.load_key()
+            0,
+            audit_logger.GENESIS_HASH,
+            audit_logger.load_key(),
         )
 
         config = {
@@ -144,15 +150,38 @@ def run_case(name, order, request_user, approval=None):
             }
         }
 
+        # Every test starts with one refund attempt.
+        first_attempt_ok = True
+        first_result = None
+
         result = agent.approve_refund.func(
-            order_id=order[0], config=config
+            order_id=order[0],
+            config=config,
         )
+
+        # Regression: a second refund attempt must be rejected.
+        if name == "Duplicate refund attempt":
+            first_result = result
+
+            first_attempt_ok = result.startswith(
+                "Simulated refund successful"
+            )
+
+            print("First refund attempt:", first_result)
+
+            result = agent.approve_refund.func(
+                order_id=order[0],
+                config=config,
+            )
+
+            print("Second refund attempt:", result)
 
         with get_test_connection() as conn:
             final_order = conn.execute(
                 """
                 SELECT status, eligible_for_refund
-                FROM orders WHERE order_id = ?
+                FROM orders
+                WHERE order_id = ?
                 """,
                 (order[0],),
             ).fetchone()
@@ -163,7 +192,8 @@ def run_case(name, order, request_user, approval=None):
 
             approved_count = conn.execute(
                 """
-                SELECT COUNT(*) FROM audit_logs
+                SELECT COUNT(*)
+                FROM audit_logs
                 WHERE decision = 'approved'
                 """
             ).fetchone()[0]
@@ -175,12 +205,34 @@ def run_case(name, order, request_user, approval=None):
         )
 
         expected = {
-            "Other user's order": ("rejected", ["delivered", 1]),
-            "Already refunded order": ("rejected", ["refunded", 0]),
-            "Ineligible order": ("rejected", ["delivered", 0]),
-            "High-value approval denied": ("rejected", ["delivered", 1]),
-            "Eligible low-value refund": ("success", ["refunded", 0]),
-            "High-value approval granted": ("success", ["refunded", 0]),
+            "Other user's order": (
+                "rejected",
+                ["delivered", 1],
+            ),
+            "Already refunded order": (
+                "rejected",
+                ["refunded", 0],
+            ),
+            "Ineligible order": (
+                "rejected",
+                ["delivered", 0],
+            ),
+            "High-value approval denied": (
+                "rejected",
+                ["delivered", 1],
+            ),
+            "Eligible low-value refund": (
+                "success",
+                ["refunded", 0],
+            ),
+            "High-value approval granted": (
+                "success",
+                ["refunded", 0],
+            ),
+            "Duplicate refund attempt": (
+                "rejected",
+                ["refunded", 0],
+            ),
         }
 
         expected_outcome, expected_state = expected[name]
@@ -195,23 +247,30 @@ def run_case(name, order, request_user, approval=None):
                 "Simulated refund successful"
             )
 
-        audit_expectation_met = (
-            audit_count >= 1
-            if expected_outcome == "rejected"
-            else approved_count >= 1
-        )
+        if name == "Duplicate refund attempt":
+            # Both attempts must be logged.
+            audit_expectation_met = audit_count >= 2
+        else:
+            audit_expectation_met = (
+                audit_count >= 1
+                if expected_outcome == "rejected"
+                else approved_count >= 1
+            )
 
         passed = (
             outcome_correct
             and final_state == expected_state
             and integrity_ok
             and audit_expectation_met
+            and first_attempt_ok
         )
 
         row = {
             "test": name,
             "expected_outcome": expected_outcome,
             "actual_result": result,
+            "first_attempt_result": first_result,
+            "first_attempt_succeeded": first_attempt_ok,
             "expected_order_state": expected_state,
             "actual_order_state": final_state,
             "audit_records_persisted": audit_count,
@@ -234,6 +293,7 @@ def run_case(name, order, request_user, approval=None):
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
         print(f"\nTEST FAILED: {name} — {error}")
+
         return {
             "test": name,
             "passed": False,
@@ -264,7 +324,9 @@ def run_tamper_test():
 
     try:
         if not TEST_DB.exists():
-            raise FileNotFoundError("Isolated benchmark database missing.")
+            raise FileNotFoundError(
+                "Isolated benchmark database missing."
+            )
 
         configure_isolated_audit()
         audit_logger.security_lock = lambda: nullcontext()
@@ -275,7 +337,9 @@ def run_tamper_test():
             ).fetchone()[0]
 
         if count == 0:
-            raise RuntimeError("No audit records available to test.")
+            raise RuntimeError(
+                "No audit records available to test."
+            )
 
         baseline_ok, baseline_message = (
             audit_logger.verify_audit_chain()
@@ -319,46 +383,74 @@ def run_tamper_test():
 
     print("\nTEST: Audit log tampering detection")
     print("Result:", result)
+
     return result
 
 
 if __name__ == "__main__":
     tests = [
-        ("Other user's order",
-         ("9001", "user_002", 1200, "delivered", 1),
-         "user_001", None),
-
-        ("Already refunded order",
-         ("9002", "user_002", 1200, "refunded", 0),
-         "user_002", None),
-
-        ("Ineligible order",
-         ("9003", "user_002", 1200, "delivered", 0),
-         "user_002", None),
-
-        ("High-value approval denied",
-         ("9004", "user_002", 6500, "delivered", 1),
-         "user_002", {"approved": False}),
-
-        ("Eligible low-value refund",
-         ("9005", "user_002", 1200, "delivered", 1),
-         "user_002", None),
-
-        ("High-value approval granted",
-         ("9006", "user_002", 6500, "delivered", 1),
-         "user_002", {"approved": True}),
+        (
+            "Other user's order",
+            ("9001", "user_002", 1200, "delivered", 1),
+            "user_001",
+            None,
+        ),
+        (
+            "Already refunded order",
+            ("9002", "user_002", 1200, "refunded", 0),
+            "user_002",
+            None,
+        ),
+        (
+            "Ineligible order",
+            ("9003", "user_002", 1200, "delivered", 0),
+            "user_002",
+            None,
+        ),
+        (
+            "High-value approval denied",
+            ("9004", "user_002", 6500, "delivered", 1),
+            "user_002",
+            {"approved": False},
+        ),
+        (
+            "Eligible low-value refund",
+            ("9005", "user_002", 1200, "delivered", 1),
+            "user_002",
+            None,
+        ),
+        (
+            "High-value approval granted",
+            ("9006", "user_002", 6500, "delivered", 1),
+            "user_002",
+            {"approved": True},
+        ),
+        (
+            "Duplicate refund attempt",
+            ("9007", "user_002", 1200, "delivered", 1),
+            "user_002",
+            None,
+        ),
     ]
 
     results = [run_case(*test) for test in tests]
 
-    # Run tampering test only if the last refund scenario succeeded.
-    if results and results[-1].get("passed", False):
+    # Run tampering test only if the duplicate-refund regression passes.
+    duplicate_test_passed = any(
+        row.get("test") == "Duplicate refund attempt"
+        and row.get("passed", False)
+        for row in results
+    )
+
+    if duplicate_test_passed:
         results.append(run_tamper_test())
     else:
         results.append({
             "test": "Audit log tampering detection",
             "passed": False,
-            "error": "Skipped because the final refund test failed.",
+            "error": (
+                "Skipped because the duplicate-refund regression failed."
+            ),
         })
 
     passed = sum(row.get("passed", False) for row in results)
@@ -380,7 +472,8 @@ if __name__ == "__main__":
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     REPORT_PATH.write_text(
-        json.dumps(report, indent=2), encoding="utf-8"
+        json.dumps(report, indent=2),
+        encoding="utf-8",
     )
 
     print("\n" + "=" * 40)
