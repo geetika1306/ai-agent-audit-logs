@@ -296,6 +296,7 @@ def check_integrity():
 # =========================================================
 
 
+
 def resolve_approval(item, approved, reviewer, reason):
     thread_id = item["thread_id"]
     now = datetime.now(timezone.utc).isoformat()
@@ -327,7 +328,7 @@ def resolve_approval(item, approved, reviewer, reason):
             }
         }
 
-        # Resume the paused LangGraph workflow
+        # Resume the paused agent workflow.
         with SqliteSaver.from_conn_string(
             str(CHECKPOINT_PATH)
         ) as checkpointer:
@@ -348,7 +349,7 @@ def resolve_approval(item, approved, reviewer, reason):
 
         refund_completed = False
 
-        # Verify and update the actual SQLite order record
+        # Read-only verification: the dashboard must never refund.
         with get_connection() as conn:
             order = conn.execute(
                 """
@@ -359,66 +360,45 @@ def resolve_approval(item, approved, reviewer, reason):
                 (item["order_id"], item["user_id"]),
             ).fetchone()
 
-            print(
-                "ORDER AFTER APPROVAL:",
-                dict(order) if order else None,
+        print(
+            "ORDER AFTER APPROVAL:",
+            dict(order) if order else None,
+        )
+
+        if not order:
+            raise RuntimeError(
+                "Order not found. Approval could not be verified."
             )
-
-            if not order:
-                raise RuntimeError("Order not found.")
-
-            if approved:
-                if (
-                    order["status"] == "refunded"
-                    and int(order["eligible_for_refund"]) == 0
-                ):
-                    refund_completed = True
-
-                elif (
-                    order["status"] == "delivered"
-                    and int(order["eligible_for_refund"]) == 1
-                    and float(order["amount"]) == float(item["amount"])
-                ):
-                    updated = conn.execute(
-                        """
-                        UPDATE orders
-                        SET status = 'refunded',
-                            eligible_for_refund = 0
-                        WHERE order_id = ?
-                          AND user_id = ?
-                          AND amount = ?
-                          AND status = 'delivered'
-                          AND eligible_for_refund = 1
-                        """,
-                        (
-                            item["order_id"],
-                            item["user_id"],
-                            item["amount"],
-                        ),
-                    ).rowcount
-
-                    refund_completed = updated == 1
-
-                if not refund_completed:
-                    raise RuntimeError(
-                        "Refund could not be verified. "
-                        "Check the order status and workflow checkpoint."
-                    )
-
-        final_status = "approved" if approved else "rejected"
 
         if approved:
-            response_text = (
-                f"Simulated refund completed for order "
-                f"{item['order_id']}. No real payment was made."
-            )
-        else:
-            response_text = (
-                f"Refund request for order "
-                f"{item['order_id']} was rejected."
+            refund_completed = (
+                order["status"] == "refunded"
+                and int(order["eligible_for_refund"]) == 0
+                and float(order["amount"]) == float(item["amount"])
             )
 
-        # Finalize the current request
+            if not refund_completed:
+                raise RuntimeError(
+                    "The agent did not complete the refund. "
+                    "The dashboard did not modify the order. "
+                    "Check the workflow result and audit trail."
+                )
+
+            response_text = (
+                f"Simulated refund verified for order "
+                f"{item['order_id']}. No real payment was made."
+            )
+            final_status = "approved"
+
+        else:
+            response_text = (
+                f"Refund request for order {item['order_id']} "
+                "was rejected. No refund was initiated by "
+                "the dashboard."
+            )
+            final_status = "rejected"
+
+        # Update approval metadata only, never the order.
         with get_connection() as conn:
             conn.execute(
                 """
@@ -428,6 +408,7 @@ def resolve_approval(item, approved, reviewer, reason):
                     reviewer = ?,
                     reviewer_reason = ?
                 WHERE thread_id = ?
+                  AND status = 'processing'
                 """,
                 (
                     final_status,
@@ -438,8 +419,7 @@ def resolve_approval(item, approved, reviewer, reason):
                 ),
             )
 
-            # Automatically close duplicate requests only
-            # after a refund has been successfully verified.
+            # Close duplicate requests only after verification.
             if approved and refund_completed:
                 duplicate_reason = (
                     f"Duplicate request closed automatically: "
@@ -456,7 +436,7 @@ def resolve_approval(item, approved, reviewer, reason):
                     WHERE order_id = ?
                       AND user_id = ?
                       AND thread_id != ?
-                      AND status IN ('pending', 'processing')
+                      AND status = 'pending'
                     """,
                     (
                         now,
@@ -468,7 +448,8 @@ def resolve_approval(item, approved, reviewer, reason):
                     ),
                 )
 
-        # Record the current decision in the audit trail
+        # Record the human decision separately from the agent's
+        # transactional refund audit.
         log_event(
             user_id=item["user_id"],
             tool_name="human_approval_dashboard",
@@ -480,10 +461,7 @@ def resolve_approval(item, approved, reviewer, reason):
                 "reviewer_reason": reason,
             },
             result_summary=response_text,
-            tables_accessed=[
-                "pending_approvals",
-                "orders",
-            ],
+            tables_accessed=["pending_approvals", "orders"],
             records_accessed=[item["order_id"]],
             decision=final_status,
             reason=reason or f"Refund {final_status} by reviewer",
@@ -500,23 +478,37 @@ def resolve_approval(item, approved, reviewer, reason):
 
         if approved and refund_completed:
             st.info(
-                "Any duplicate pending requests for this order "
-                "and user have been closed automatically."
+                "Duplicate pending requests for this order "
+                "and user have been closed."
             )
 
     except Exception as exc:
-        # Restore the current request if completion failed
+        # Do not automatically retry a workflow that may have resumed.
+        # Mark this review as failed for manual investigation.
         with get_connection() as conn:
             conn.execute(
                 """
                 UPDATE pending_approvals
-                SET status = 'pending'
+                SET status = 'failed',
+                    reviewed_at = ?,
+                    reviewer = ?,
+                    reviewer_reason = ?
                 WHERE thread_id = ? AND status = 'processing'
                 """,
-                (thread_id,),
+                (
+                    datetime.now(timezone.utc).isoformat(),
+                    reviewer,
+                    f"{reason} | Failure: {exc}",
+                    thread_id,
+                ),
             )
 
-        st.error(f"Could not complete approval safely: {exc}")
+        st.session_state["approval_result"] = (
+            "failed",
+            item["order_id"],
+        )
+
+        st.error(f"Could not verify approval safely: {exc}")
 
 # =========================================================
 # LOAD DATA
