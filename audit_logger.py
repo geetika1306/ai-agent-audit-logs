@@ -5,7 +5,7 @@ import json
 import os
 import sqlite3
 import time
-import msvcrt
+import re
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -13,10 +13,27 @@ from pathlib import Path
 
 from database import DB_PATH, get_connection
 
+# Platform-specific file locking.
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
 
 GENESIS_HASH = "0" * 64
 
-SECURITY_DIR = Path(os.environ["APPDATA"]) / "AuditPulse"
+# Allow security files to be stored in a configured directory.
+# Windows defaults to APPDATA; Linux defaults to XDG data storage.
+if os.environ.get("AUDITPULSE_SECURITY_DIR"):
+    SECURITY_DIR = Path(os.environ["AUDITPULSE_SECURITY_DIR"])
+elif os.environ.get("APPDATA"):
+    SECURITY_DIR = Path(os.environ["APPDATA"]) / "AuditPulse"
+else:
+    SECURITY_DIR = (
+        Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share")))
+        / "AuditPulse"
+    )
+
 KEY_PATH = SECURITY_DIR / "audit_hmac.key"
 ANCHOR_PATH = SECURITY_DIR / "audit_anchor.json"
 LOCK_PATH = SECURITY_DIR / "audit_security.lock"
@@ -32,12 +49,28 @@ def canonical_json(data):
 
 
 def load_key():
-    if not KEY_PATH.exists():
-        raise FileNotFoundError(
-            f"Audit HMAC key not found: {KEY_PATH}"
-        )
+    """Load the existing HMAC key, or a securely configured deployment secret."""
+    env_key = os.environ.get("AUDIT_HMAC_KEY")
 
-    key = KEY_PATH.read_bytes()
+    if env_key:
+        # A 64-character hexadecimal secret represents a 32-byte key.
+        if re.fullmatch(r"[0-9a-fA-F]+", env_key) and len(env_key) % 2 == 0:
+            try:
+                key = bytes.fromhex(env_key)
+            except ValueError:
+                key = env_key.encode("utf-8")
+        else:
+            key = env_key.encode("utf-8")
+
+    else:
+        if not KEY_PATH.exists():
+            raise FileNotFoundError(
+                "Audit HMAC key not found. Configure AUDIT_HMAC_KEY "
+                "or provide the existing key file at "
+                f"{KEY_PATH}. Do not generate a new key for an existing log."
+            )
+
+        key = KEY_PATH.read_bytes()
 
     if len(key) < 32:
         raise ValueError("Audit HMAC key is invalid or too short.")
@@ -66,13 +99,25 @@ def security_lock():
             lock_file.flush()
 
         lock_file.seek(0)
-        msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+
+        if os.name == "nt":
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
 
         try:
             yield
         finally:
             lock_file.seek(0)
-            msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+
+            if os.name == "nt":
+                msvcrt.locking(
+                    lock_file.fileno(),
+                    msvcrt.LK_UNLCK,
+                    1,
+                )
+            else:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def write_anchor(latest_id, latest_hash, key):
@@ -211,6 +256,7 @@ def log_event_in_transaction(
     ))
 
     return cursor.lastrowid, entry_hash
+
 
 def log_event(
     user_id,
@@ -402,6 +448,7 @@ def verify_audit_chain():
     except Exception as exc:
         return False, f"Audit security verification failed: {exc}"
 
+
 def recover_external_anchor():
     """
     Recover a stale external anchor only if every audit record
@@ -458,8 +505,6 @@ def recover_external_anchor():
                 latest_id = 0
                 latest_hash = GENESIS_HASH
 
-            # Only recover a stale anchor when the database
-            # contains a valid continuation beyond the anchor.
             if latest_id <= anchor["latest_id"]:
                 return (
                     False,
@@ -468,11 +513,13 @@ def recover_external_anchor():
                 )
 
             anchor_position = anchor["latest_id"]
+
             if anchor_position > 0:
                 matching = next(
                     (r for r in rows if r["id"] == anchor_position),
                     None,
                 )
+
                 if matching is None or not hmac.compare_digest(
                     matching["entry_hash"], anchor["latest_hash"]
                 ):
@@ -481,6 +528,7 @@ def recover_external_anchor():
                         "Recovery refused: trusted anchor does not "
                         "match the corresponding database record.",
                     )
+
             elif not hmac.compare_digest(
                 anchor["latest_hash"], GENESIS_HASH
             ):
