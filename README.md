@@ -18,34 +18,52 @@ The project demonstrates how AI agents can be made more accountable through tool
 
 ## Architecture
 
+Account deletion uses guarded tool execution, while refunds follow a separate path with their own order validation, eligibility checks, transaction handling, and approval requirements.
+
 ```text
-User Request
-     |
-     v
-AI Agent (LangGraph / Groq)
-     |
-     v
-Guarded Tool (@guarded)
-     |
-     +--> Permission and Eligibility Checks
-     |
-     +--> Human Approval (when required)
-     |
-     v
-SQLite Transaction
-     |
-     v
-Controlled Operation
-     |
-     v
-HMAC-Protected Audit Logger
-     |
-     +--> Hash Chain
-     |
-     +--> External Anchor
-     |
-     v
-AuditPulse Streamlit Dashboard
+                         User Request
+                              |
+                              v
+                   AI Agent (LangGraph / Groq)
+                              |
+                  +-----------+-----------+
+                  |                       |
+                  v                       v
+          Account Deletion              Refund
+                  |                       |
+                  v                       v
+          Guarded Tool (@guarded)   Refund Validation
+                  |                       |
+                  v                       v
+          Permission Checks       Ownership and Eligibility
+                  |                       |
+                  v                       v
+          Human Approval          Order-State Validation
+          (when required)                 |
+                  |                       v
+                  |                Human Approval
+                  |                (when required)
+                  |                       |
+                  +-----------+-----------+
+                              |
+                              v
+                    Controlled Operation
+                              |
+                              v
+                    SQLite Transaction
+                              |
+                              v
+                  HMAC-Protected Audit Logger
+                              |
+                   +----------+----------+
+                   |                     |
+                   v                     v
+                Hash Chain         External Anchor
+                   |                     |
+                   +----------+----------+
+                              |
+                              v
+                  AuditPulse Streamlit Dashboard
 ```
 
 ## Technology Stack
@@ -95,17 +113,15 @@ ai-agent-audit-logs/
 
 ## Platform Requirements
 
-**Currently supported platform: Windows.**
-
-The project uses Windows-specific functionality, including `msvcrt` and the `APPDATA` environment variable. Linux and macOS are not supported without adapting those parts of the implementation.
+The audit logger supports platform-specific file locking on Windows and Unix-like systems, including Linux. Deployment also requires correctly configured security files and persistent storage.
 
 Requirements:
 
-- Windows 10 or Windows 11
-- Python version compatible with the installed dependencies
-- Git
-- A Groq API key
-- PowerShell or Windows Terminal
+- Windows 10/11 or a compatible Linux environment.
+- A Python version compatible with the installed dependencies.
+- Git.
+- A Groq API key.
+- PowerShell, Windows Terminal, or a compatible shell.
 
 ## Installation and Setup
 
@@ -127,6 +143,13 @@ If PowerShell blocks activation, run this command in the current terminal and re
 
 ```powershell
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
+
+On Linux, activate the environment using:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
 ```
 
 ### 3. Install dependencies
@@ -156,7 +179,9 @@ python setup_audit_security.py
 
 This step is part of the fresh-install workflow because the project requires its audit-security configuration to be initialized before security-sensitive operations can run.
 
-Keep any generated secret keys and security configuration protected. Do not commit them to Git or regenerate them casually for an existing database, as doing so may prevent verification of previously signed records.
+Keep generated secret keys and security configuration protected. Do not commit them to Git or regenerate them casually for an existing database, as doing so may prevent verification of previously signed records.
+
+For deployed environments, configure the existing HMAC key and trusted external anchor through protected configuration and persistent storage. Do not generate a replacement key for an existing audit history.
 
 ## Running AuditPulse
 
@@ -170,10 +195,16 @@ Follow the prompts to interact with the agent.
 
 ### Start the dashboard
 
-Open a second PowerShell terminal, activate the same virtual environment, and run:
+Open a second terminal, activate the same virtual environment, and run:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
+streamlit run dashboard.py
+```
+
+On Linux, activate the environment with `source .venv/bin/activate` before running:
+
+```bash
 streamlit run dashboard.py
 ```
 
@@ -191,23 +222,23 @@ Use the audit verification functionality provided by the project to check the in
 
 The audit system is designed to detect changes to signed audit records and inconsistencies in the hash chain. Verification output should be reviewed before relying on the records.
 
-To run the audit verification script used during testing:
+Run the audit verification test as a Python module:
 
 ```powershell
-python tests/test_audit.py
+python -m tests.test_audit
 ```
 
-**Important:** This script may operate on the configured project database. Review its setup before running it against important data. Use isolated test databases for regression and tampering tests.
+**Important:** Review the test's setup before running it against important data. Use isolated test databases and test secrets for regression and tampering tests.
 
 ## Security Testing
 
-Run the guard test as a Python module:
+Run the guard test:
 
 ```powershell
 python -m tests.guard_test
 ```
 
-The `tests` directory must contain `__init__.py` for this module invocation.
+The `tests` directory must contain `__init__.py` for these module invocations.
 
 Run the discovered unit tests:
 
@@ -215,47 +246,41 @@ Run the discovered unit tests:
 python -m unittest discover -s tests -v
 ```
 
-Run the refund regression and tampering checks:
+Run the refund regression checks:
 
 ```powershell
-python tests/real_guard_refund_test.py
+python -m tests.real_guard_refund_test
 ```
 
 Run the real LangGraph interrupt regression test:
 
 ```powershell
-python tests/test_real_interrupt.py
+python -m tests.test_real_interrupt
+```
+
+Run the real account-deletion regression test:
+
+```powershell
+python -m tests.test_real_delete
 ```
 
 Run the audit verification test:
 
 ```powershell
-python tests/test_audit.py
+python -m tests.test_audit
 ```
 
-Run the remaining test scripts individually when required:
+Run the tampering test:
 
 ```powershell
-python tests/tamper_test.py
-python tests/test_real_delete.py
+python -m tests.tamper_test
 ```
 
 Run a test only after checking whether it modifies a database or other project data. Prefer isolated test databases and test secrets for security regression testing.
 
-## Latest Verified Test Results
+## Test Coverage
 
-The following results reflect test output obtained during development. They are not a claim that every test script has been executed successfully in every environment.
-
-| Test | Result |
-|---|---|
-| Dashboard unit tests | 5/5 passed |
-| Refund regression and tampering checks | 8/8 passed |
-| Real LangGraph interrupt regression | Passed |
-| Production audit-chain verification | 105 HMAC-protected records verified with external anchor |
-
-### Refund regression coverage
-
-The refund regression checks covered:
+The regression suite is intended to cover the following behaviors:
 
 - Rejecting an order belonging to another user.
 - Rejecting an order that has already been refunded.
@@ -264,33 +289,22 @@ The refund regression checks covered:
 - Successfully processing an eligible low-value refund.
 - Processing a high-value refund after approval.
 - Rejecting a duplicate refund attempt.
-- Detecting an audit-record tampering attempt.
+- Detecting audit-record tampering.
+- Pausing and resuming human-approval workflows.
+- Validating account-deletion behavior.
+- Checking audit-chain integrity and external-anchor consistency.
 
-The duplicate-refund regression confirmed that the first request succeeded and the subsequent request was rejected because the order was no longer in the delivered state.
-
-The tampering regression detected an HMAC mismatch in the isolated test database.
-
-### Human approval regression
-
-The real LangGraph interrupt regression confirmed that:
-
-- The operation paused for approval.
-- The pending approval was audited without a false error.
-- The workflow resumed after approval.
-- The account-deletion operation completed.
-- Three HMAC-protected audit records and the external anchor were verified.
-
-### Audit-chain verification
-
-The latest production audit-database verification reported 105 HMAC-protected audit records and a valid external anchor.
-
-This result applies to the database and security configuration used during that run; it is not a guarantee about other databases or future executions.
+Test results depend on the test environment, configuration, and database state. Run the relevant tests to verify behavior in your own environment.
 
 ## Security Design
 
 ### Guarded execution
 
-Sensitive operations are wrapped in a guard that can enforce permissions, validation, and approval requirements before execution.
+Sensitive operations that use the guarded-tool mechanism can enforce permissions, validation, and approval requirements before execution. Account deletion follows this guarded execution path.
+
+### Refund validation
+
+Refund processing follows a separate workflow with order ownership checks, eligibility validation, order-state validation, and transaction handling. High-impact refunds can require human approval.
 
 ### Human approval
 

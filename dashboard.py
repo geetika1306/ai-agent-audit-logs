@@ -648,7 +648,8 @@ if nav == "Overview":
     c3.metric("Pending approvals", pending_count)
     c4.metric(
         "Audit chain",
-        "Verified" if chain_ok else "Check needed",
+        "Valid" if chain_ok else "Invalid",
+        help=chain_message,
     )
 
     st.subheader("Recent activity")
