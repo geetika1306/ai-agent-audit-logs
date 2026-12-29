@@ -4,7 +4,16 @@ import secrets
 from pathlib import Path
 
 # Store security files outside the project directory.
-security_dir = Path(os.environ["APPDATA"]) / "AuditPulse"
+if os.name == "nt":
+    data_dir = Path(
+        os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")
+    )
+else:
+    data_dir = Path(
+        os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
+    )
+
+SECURITY_DIR = data_dir / "AuditPulse"
 security_dir.mkdir(parents=True, exist_ok=True)
 
 key_path = security_dir / "audit_hmac.key"
