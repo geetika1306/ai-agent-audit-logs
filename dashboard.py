@@ -651,6 +651,8 @@ if nav == "Overview":
         "Valid" if chain_ok else "Invalid",
         help=chain_message,
     )
+    if not chain_ok:
+    st.error(f"Audit verification failed: {chain_message}")
 
     st.subheader("Recent activity")
 
