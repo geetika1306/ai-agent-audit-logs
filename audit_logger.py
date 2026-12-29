@@ -141,14 +141,30 @@ def write_anchor(latest_id, latest_hash, key):
     os.replace(temporary_path, ANCHOR_PATH)
 
 
-def read_anchor(key):
-    if not ANCHOR_PATH.exists():
-        raise FileNotFoundError(
-            f"External audit anchor not found: {ANCHOR_PATH}"
-        )
 
-    with open(ANCHOR_PATH, "r", encoding="utf-8") as file:
-        anchor = json.load(file)
+def read_anchor(key):
+    if ANCHOR_PATH.exists():
+        with open(ANCHOR_PATH, "r", encoding="utf-8") as file:
+            anchor = json.load(file)
+    else:
+        # Use the original trusted anchor from Streamlit Secrets.
+        try:
+            import streamlit as st
+
+            anchor = {
+                "latest_id": int(st.secrets["AUDIT_ANCHOR_LATEST_ID"]),
+                "latest_hash": str(
+                    st.secrets["AUDIT_ANCHOR_LATEST_HASH"]
+                ),
+                "anchor_hmac": str(
+                    st.secrets["AUDIT_ANCHOR_HMAC"]
+                ),
+            }
+        except Exception as exc:
+            raise FileNotFoundError(
+                f"External audit anchor not found: {ANCHOR_PATH}. "
+                "Configure the original anchor in Streamlit Secrets."
+            ) from exc
 
     payload = {
         "latest_id": anchor["latest_id"],
@@ -164,7 +180,6 @@ def read_anchor(key):
         raise ValueError("External audit anchor signature is invalid.")
 
     return payload
-
 
 def event_from_row(row):
     return {
