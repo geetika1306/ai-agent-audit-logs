@@ -5,6 +5,7 @@ python-dotenv
 streamlit
 pandas
 langchain-core
-supabase
 plotly
 langgraph-checkpoint-sqlite
+
+requests
