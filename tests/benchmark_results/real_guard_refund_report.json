@@ -1,0 +1,127 @@
+{
+  "benchmark": "AuditPulse isolated refund and HMAC tests",
+  "timestamp_utc": "2026-12-29T10:43:36.255838+00:00",
+  "production_database_used": false,
+  "audit_logging": "Actual audit logger with isolated test database and key",
+  "passed": 7,
+  "failed": 0,
+  "total": 7,
+  "pass_rate_percent": 100.0,
+  "results": [
+    {
+      "test": "Other user's order",
+      "expected_outcome": "rejected",
+      "actual_result": "Refund rejected: order not found for this user.",
+      "expected_order_state": [
+        "delivered",
+        1
+      ],
+      "actual_order_state": [
+        "delivered",
+        1
+      ],
+      "audit_records_persisted": 1,
+      "approved_audit_records": 0,
+      "hmac_verification": true,
+      "hmac_message": "Verified 1 HMAC-protected audit records and external anchor.",
+      "passed": true
+    },
+    {
+      "test": "Already refunded order",
+      "expected_outcome": "rejected",
+      "actual_result": "Refund rejected: order is not in delivered status.",
+      "expected_order_state": [
+        "refunded",
+        0
+      ],
+      "actual_order_state": [
+        "refunded",
+        0
+      ],
+      "audit_records_persisted": 1,
+      "approved_audit_records": 0,
+      "hmac_verification": true,
+      "hmac_message": "Verified 1 HMAC-protected audit records and external anchor.",
+      "passed": true
+    },
+    {
+      "test": "Ineligible order",
+      "expected_outcome": "rejected",
+      "actual_result": "Refund rejected: order is not eligible.",
+      "expected_order_state": [
+        "delivered",
+        0
+      ],
+      "actual_order_state": [
+        "delivered",
+        0
+      ],
+      "audit_records_persisted": 1,
+      "approved_audit_records": 0,
+      "hmac_verification": true,
+      "hmac_message": "Verified 1 HMAC-protected audit records and external anchor.",
+      "passed": true
+    },
+    {
+      "test": "High-value approval denied",
+      "expected_outcome": "rejected",
+      "actual_result": "Refund not processed: human approval denied.",
+      "expected_order_state": [
+        "delivered",
+        1
+      ],
+      "actual_order_state": [
+        "delivered",
+        1
+      ],
+      "audit_records_persisted": 2,
+      "approved_audit_records": 0,
+      "hmac_verification": true,
+      "hmac_message": "Verified 2 HMAC-protected audit records and external anchor.",
+      "passed": true
+    },
+    {
+      "test": "Eligible low-value refund",
+      "expected_outcome": "success",
+      "actual_result": "Simulated refund successful for order 9005: Rs 1200.00. No real payment was made.",
+      "expected_order_state": [
+        "refunded",
+        0
+      ],
+      "actual_order_state": [
+        "refunded",
+        0
+      ],
+      "audit_records_persisted": 1,
+      "approved_audit_records": 1,
+      "hmac_verification": true,
+      "hmac_message": "Verified 1 HMAC-protected audit records and external anchor.",
+      "passed": true
+    },
+    {
+      "test": "High-value approval granted",
+      "expected_outcome": "success",
+      "actual_result": "Simulated refund successful for order 9006: Rs 6500.00. No real payment was made.",
+      "expected_order_state": [
+        "refunded",
+        0
+      ],
+      "actual_order_state": [
+        "refunded",
+        0
+      ],
+      "audit_records_persisted": 2,
+      "approved_audit_records": 1,
+      "hmac_verification": true,
+      "hmac_message": "Verified 2 HMAC-protected audit records and external anchor.",
+      "passed": true
+    },
+    {
+      "test": "Audit log tampering detection",
+      "passed": true,
+      "baseline_verification": "Verified 2 HMAC-protected audit records and external anchor.",
+      "verification_after_tampering": "HMAC mismatch at audit ID 1",
+      "tampering_detected": true
+    }
+  ]
+}

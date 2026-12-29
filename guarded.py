@@ -123,12 +123,7 @@ def guarded(
                 audit("pending_approval", f"{action} awaits approval",
                       "Explicit human approval required")
 
-                try:
-                    response = interrupt(payload)
-                except Exception as exc:
-                    audit("error", f"{action} approval interrupted",
-                          type(exc).__name__)
-                    raise
+                response = interrupt(payload)
 
                 approved = (
                     isinstance(response, dict)

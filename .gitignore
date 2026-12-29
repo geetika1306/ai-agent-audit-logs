@@ -30,3 +30,6 @@ test_delete_data/
 *hmac*.key
 ```
 **/test_delete_data/
+# Generated test artifacts
+tests/test_interrupt_data/
+tests/test_delete_data/
