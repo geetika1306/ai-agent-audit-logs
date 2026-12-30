@@ -13,7 +13,7 @@ else:
         os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
     )
 
-SECURITY_DIR = data_dir / "AuditPulse"
+security_dir = data_dir / "AuditPulse"
 security_dir.mkdir(parents=True, exist_ok=True)
 
 key_path = security_dir / "audit_hmac.key"
